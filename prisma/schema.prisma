@@ -1,0 +1,558 @@
+// ARTPASS — 작품 등기·NFT 프로토타입 데이터 모델
+// SQLite does not support native enums; Prisma emulates them as constrained strings.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// ---------------------------------------------------------------------------
+// 인증 / 지갑
+// ---------------------------------------------------------------------------
+
+model User {
+  id              String    @id @default(cuid())
+  email           String    @unique
+  passwordHash    String
+  displayName     String
+  emailVerifiedAt DateTime?
+  termsAgreedAt   DateTime?
+  privacyAgreedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  roles              UserRole[]
+  sessions           Session[]
+  walletConnections  WalletConnection[]
+  artistProfile      Artist?
+  createdArtworks    Artwork[]            @relation("ArtworkCreatedBy")
+  ownerships         Ownership[]
+  submittedRegistrations ArtworkRegistration[] @relation("RegistrationSubmittedBy")
+  reviews            RegistrationReview[]
+  transfersRequested OwnershipTransfer[]  @relation("TransferRequestedBy")
+  transfersFrom      OwnershipTransfer[]  @relation("TransferFrom")
+  transfersTo        OwnershipTransfer[]  @relation("TransferTo")
+  handoverConfirmations HandoverConfirmation[]
+  auditLogs          AuditLog[]
+  notifications      Notification[]
+  uploadedFiles      DocumentFile[]
+  authenticityCertificatesIssued   AuthenticityCertificate[] @relation("AuthCertIssuedBy")
+  authenticityCertificatesReceived AuthenticityCertificate[] @relation("AuthCertIssuedTo")
+
+  @@map("users")
+}
+
+enum Role {
+  ARTIST
+  GALLERY
+  REGISTRAR
+}
+
+model UserRole {
+  id     String @id @default(cuid())
+  userId String
+  role   String // Role
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, role])
+  @@map("user_roles")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  userAgent String?
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+enum WalletPurpose {
+  CONNECT
+  LOGIN
+}
+
+model WalletNonce {
+  id         String    @id @default(cuid())
+  address    String
+  purpose    String // WalletPurpose
+  nonce      String    @unique
+  chainId    Int
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([address, purpose])
+  @@map("wallet_nonces")
+}
+
+model WalletConnection {
+  id              String    @id @default(cuid())
+  userId          String
+  address         String
+  chainId         Int
+  connectedAt     DateTime  @default(now())
+  disconnectedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // 계정당 활성 지갑은 1개, 주소당 활성 연결도 1개 — 앱 레이어에서 disconnectedAt IS NULL 조건으로
+  // "활성" 유일성을 강제하고, 아래 unique는 동일 주소가 동시에 두 계정에 매핑되는 것을 막는다.
+  @@unique([address])
+  @@index([userId])
+  @@map("wallet_connections")
+}
+
+// ---------------------------------------------------------------------------
+// 작가 / 화랑
+// ---------------------------------------------------------------------------
+
+model Artist {
+  id     String  @id @default(cuid())
+  userId String? @unique
+  name   String
+  bio    String?
+
+  user     User?     @relation(fields: [userId], references: [id])
+  artworks Artwork[]
+
+  @@map("artists")
+}
+
+model Gallery {
+  id      String  @id @default(cuid())
+  name    String
+  contact String?
+
+  artworks Artwork[]
+
+  @@map("galleries")
+}
+
+// ---------------------------------------------------------------------------
+// 작품 / 등록심사
+// ---------------------------------------------------------------------------
+
+enum ArtworkStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  MINTING
+  REGISTERED
+  REJECTED
+  SUSPENDED
+  LOST
+  DESTROYED
+  REGISTRATION_CANCELLED
+}
+
+model Artwork {
+  id          String  @id @default(cuid())
+  publicId    String  @unique // 공개 노출 식별자 (QR/검증 URL에 사용)
+  title       String
+  creationYear Int?
+  medium      String?
+  styleCategory String?
+
+  widthCm  Float?
+  heightCm Float?
+  depthCm  Float?
+  dimensionUnit String? @default("cm")
+
+  editionInfo String? // 예: "유일작" | "에디션 3/10"
+
+  artistName String
+  artistId   String?
+  galleryId  String?
+
+  storageLocationNote String? // 내부 전용, 공개 API에서 절대 노출 금지
+
+  status                 String   @default("DRAFT") // ArtworkStatus
+  reconciliationRequired Boolean  @default(false)
+
+  createdByUserId String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  artist    Artist?  @relation(fields: [artistId], references: [id])
+  gallery   Gallery? @relation(fields: [galleryId], references: [id])
+  createdBy User     @relation("ArtworkCreatedBy", fields: [createdByUserId], references: [id])
+
+  media          ArtworkMedia[]
+  registrations  ArtworkRegistration[]
+  nftToken       NftToken?
+  certificate    Certificate?
+  ownerships     Ownership[]
+  transfers      OwnershipTransfer[]
+  blockchainTxs  BlockchainTransaction[]
+  chainEvents    ChainEvent[]
+  authenticityCertificates AuthenticityCertificate[]
+
+  @@map("artworks")
+}
+
+enum MediaKind {
+  FRONT
+  SIDE
+  DETAIL
+  ARTIST_SIGNATURE
+}
+
+model ArtworkMedia {
+  id             String @id @default(cuid())
+  artworkId      String
+  kind           String // MediaKind
+  documentFileId String @unique
+
+  artwork      Artwork      @relation(fields: [artworkId], references: [id], onDelete: Cascade)
+  documentFile DocumentFile @relation(fields: [documentFileId], references: [id])
+
+  @@unique([artworkId, kind])
+  @@map("artwork_media")
+}
+
+enum AccessLevel {
+  PUBLIC
+  INTERNAL
+  SENSITIVE
+}
+
+model DocumentFile {
+  id               String   @id @default(cuid())
+  artworkId        String?
+  kind             String // MediaKind | "CERTIFICATE"
+  storagePath      String // storage/artworks/{artworkId}/{documentVersion}/{fileId}.{ext}
+  mimeType         String
+  sizeBytes        Int
+  sha256           String
+  cidLocal         String
+  accessLevel      String // AccessLevel
+  uploadedByUserId String
+  createdAt        DateTime @default(now())
+
+  uploadedBy         User                @relation(fields: [uploadedByUserId], references: [id])
+  artworkMedia       ArtworkMedia?
+  certificateVersion CertificateVersion?
+
+  @@map("document_files")
+}
+
+model ArtworkRegistration {
+  id                String    @id @default(cuid())
+  artworkId         String
+  version           Int
+  status            String // ArtworkStatus at time of this registration cycle
+  submittedByUserId String
+  submittedAt       DateTime?
+  idempotencyKey    String?   @unique
+  createdAt         DateTime  @default(now())
+
+  artwork      Artwork              @relation(fields: [artworkId], references: [id], onDelete: Cascade)
+  submittedBy  User                 @relation("RegistrationSubmittedBy", fields: [submittedByUserId], references: [id])
+  reviews      RegistrationReview[]
+
+  @@unique([artworkId, version])
+  @@map("artwork_registrations")
+}
+
+enum ReviewDecision {
+  APPROVED
+  REJECTED
+}
+
+model RegistrationReview {
+  id             String   @id @default(cuid())
+  registrationId String
+  reviewerUserId String
+  decision       String // ReviewDecision
+  comment        String?
+  createdAt      DateTime @default(now())
+
+  registration ArtworkRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  reviewer     User                @relation(fields: [reviewerUserId], references: [id])
+
+  @@map("registration_reviews")
+}
+
+// ---------------------------------------------------------------------------
+// 체인 / NFT
+// ---------------------------------------------------------------------------
+
+model NftToken {
+  id              String   @id @default(cuid())
+  artworkId       String   @unique
+  tokenId         String // uint256 as decimal string
+  contractAddress String
+  chainId         Int
+  mintedAt        DateTime @default(now())
+  mintTxHash      String
+
+  artwork Artwork @relation(fields: [artworkId], references: [id], onDelete: Cascade)
+
+  @@unique([tokenId, contractAddress, chainId])
+  @@map("nft_tokens")
+}
+
+enum TxKind {
+  MINT
+  TRANSFER
+  STATUS_CHANGE
+  CERT_UPDATE
+  EXCEPTIONAL_TRANSFER
+}
+
+enum TxStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+}
+
+model BlockchainTransaction {
+  id           String    @id @default(cuid())
+  txHash       String?   @unique
+  kind         String // TxKind
+  status       String // TxStatus
+  artworkId    String?
+  blockNumber  String?
+  submittedAt  DateTime  @default(now())
+  confirmedAt  DateTime?
+  errorMessage String?
+
+  artwork Artwork? @relation(fields: [artworkId], references: [id])
+
+  @@map("blockchain_transactions")
+}
+
+model ChainEvent {
+  id             String   @id @default(cuid())
+  txHash         String
+  logIndex       Int
+  eventName      String
+  blockNumber    String
+  blockTimestamp DateTime
+  artworkId      String?
+  payload        String // JSON
+  createdAt      DateTime @default(now())
+
+  artwork Artwork? @relation(fields: [artworkId], references: [id])
+
+  @@unique([txHash, logIndex])
+  @@map("chain_events")
+}
+
+model ChainSyncState {
+  id                 Int      @id @default(1)
+  lastProcessedBlock String   @default("0")
+  updatedAt          DateTime @updatedAt
+
+  @@map("chain_sync_state")
+}
+
+// ---------------------------------------------------------------------------
+// 인증서
+// ---------------------------------------------------------------------------
+
+model Certificate {
+  id             String @id @default(cuid())
+  artworkId      String @unique
+  currentVersion Int    @default(1)
+
+  artwork  Artwork              @relation(fields: [artworkId], references: [id], onDelete: Cascade)
+  versions CertificateVersion[]
+
+  @@map("certificates")
+}
+
+model CertificateVersion {
+  id             String    @id @default(cuid())
+  certificateId  String
+  version        Int
+  documentFileId String    @unique
+  documentHash   String
+  cidLocal       String
+  issuedAt       DateTime  @default(now())
+  supersededAt   DateTime?
+
+  certificate  Certificate  @relation(fields: [certificateId], references: [id], onDelete: Cascade)
+  documentFile DocumentFile @relation(fields: [documentFileId], references: [id])
+
+  @@unique([certificateId, version])
+  @@map("certificate_versions")
+}
+
+// ---------------------------------------------------------------------------
+// 소유권 / 이전
+// ---------------------------------------------------------------------------
+
+model Ownership {
+  id          String    @id @default(cuid())
+  artworkId   String
+  ownerUserId String
+  startedAt   DateTime  @default(now())
+  endedAt     DateTime?
+
+  artwork Artwork @relation(fields: [artworkId], references: [id], onDelete: Cascade)
+  owner   User    @relation(fields: [ownerUserId], references: [id])
+
+  @@index([artworkId, endedAt])
+  @@map("ownerships")
+}
+
+enum TransferStatus {
+  REQUESTED
+  ACCEPTED
+  HANDOVER_PENDING
+  READY_FOR_CHAIN
+  CHAIN_SUBMITTED
+  COMPLETED
+  REJECTED
+  CANCELLED
+  EXPIRED
+  CHAIN_FAILED
+  DISPUTED
+}
+
+model OwnershipTransfer {
+  id        String @id @default(cuid())
+  artworkId String
+  status    String // TransferStatus
+
+  fromUserId String
+  toEmail    String
+  toUserId   String?
+
+  requestedByUserId String
+  memo              String?
+
+  requestedAt      DateTime  @default(now())
+  acceptedAt       DateTime?
+  ownerHandoverAt  DateTime?
+  transfereeHandoverAt DateTime?
+  readyForChainAt  DateTime?
+  chainSubmittedAt DateTime?
+  completedAt      DateTime?
+  cancelReason      String?
+  txHash            String?
+
+  artwork     Artwork @relation(fields: [artworkId], references: [id], onDelete: Cascade)
+  from        User    @relation("TransferFrom", fields: [fromUserId], references: [id])
+  to          User?   @relation("TransferTo", fields: [toUserId], references: [id])
+  requestedBy User    @relation("TransferRequestedBy", fields: [requestedByUserId], references: [id])
+
+  handoverConfirmations HandoverConfirmation[]
+  authenticityCertificate AuthenticityCertificate?
+
+  @@map("ownership_transfers")
+}
+
+enum HandoverRole {
+  OWNER
+  TRANSFEREE
+}
+
+model HandoverConfirmation {
+  id              String   @id @default(cuid())
+  transferId      String
+  confirmedByUserId String
+  role            String // HandoverRole
+  note            String?
+  confirmedAt     DateTime @default(now())
+
+  transfer     OwnershipTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  confirmedBy  User              @relation(fields: [confirmedByUserId], references: [id])
+
+  @@unique([transferId, role])
+  @@map("handover_confirmations")
+}
+
+// ---------------------------------------------------------------------------
+// 진품증명서 (거래별 매도인 발급, 지갑 서명)
+// ---------------------------------------------------------------------------
+
+model AuthenticityCertificate {
+  id             String @id @default(cuid())
+  transferId     String @unique
+  artworkId      String
+  issuedByUserId String
+  issuedToUserId String
+
+  artistName      String
+  artworkTitle    String
+  purchaseDate    DateTime
+  purchasePlace   String
+  warrantyContent String
+  otherInfo       String?
+
+  frontImageFileId String?
+  frontImageSha256 String?
+
+  walletAddress String
+  signature     String
+  signedMessage String
+  documentHash  String
+
+  issuedAt DateTime @default(now())
+
+  transfer OwnershipTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  artwork  Artwork           @relation(fields: [artworkId], references: [id], onDelete: Cascade)
+  issuedBy User              @relation("AuthCertIssuedBy", fields: [issuedByUserId], references: [id])
+  issuedTo User              @relation("AuthCertIssuedTo", fields: [issuedToUserId], references: [id])
+
+  @@map("authenticity_certificates")
+}
+
+// ---------------------------------------------------------------------------
+// 감사 / 알림 / 인프라
+// ---------------------------------------------------------------------------
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  actorUserId  String?
+  action       String
+  targetType   String
+  targetId     String
+  metadata     String? // JSON
+  createdAt    DateTime @default(now())
+
+  actor User? @relation(fields: [actorUserId], references: [id])
+
+  @@index([targetType, targetId])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  type      String
+  payload   String // JSON
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+model IdempotencyKey {
+  id               String   @id @default(cuid())
+  key              String
+  endpoint         String
+  requestHash      String
+  responseStatus   Int?
+  responseSnapshot String? // JSON
+  createdAt        DateTime @default(now())
+
+  @@unique([key, endpoint])
+  @@map("idempotency_keys")
+}
