@@ -23,6 +23,11 @@ const config: HardhatUserConfig = {
   networks: {
     hardhat: {
       chainId: 31337,
+      // scripts/persistent-node.js sets this when replaying its on-disk
+      // journal, so the restored chain keeps the original block timestamps.
+      ...(process.env.CHAIN_GENESIS_TIMESTAMP
+        ? { initialDate: new Date(Number(process.env.CHAIN_GENESIS_TIMESTAMP) * 1000).toISOString() }
+        : {}),
     },
     localhost: {
       url: process.env.CHAIN_RPC_URL ?? "http://127.0.0.1:8546",

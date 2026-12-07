@@ -1,25 +1,30 @@
 import type { Metadata } from "next";
-import { EB_Garamond, Inter, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { TopNav } from "@/components/ui/TopNav";
 import { Footer } from "@/components/ui/Footer";
 
-const ebGaramond = EB_Garamond({
+// 폰트는 next/font/google 대신 저장소에 넣은 파일(src/app/fonts/)로 self-host한다.
+// dev 서버가 Google Fonts 응답에 의존하지 않게 하려는 것 — Google이 `&`가 섞인
+// `fonts.gstatic.com/l/font?kit=…` 형식 URL을 돌려준 날 Turbopack이 이를 처리하지 못해
+// 모든 페이지가 500이 된 적이 있다. 파일은 Google Fonts의 latin 서브셋 가변 폰트(OFL, 라이선스 동봉).
+const ebGaramond = localFont({
+  src: "./fonts/EBGaramond-latin-var.woff2",
   variable: "--font-eb-garamond",
-  subsets: ["latin"],
-  weight: ["500", "600"],
+  weight: "500 600",
+  adjustFontFallback: "Times New Roman",
 });
 
-const inter = Inter({
+const inter = localFont({
+  src: "./fonts/Inter-latin-var.woff2",
   variable: "--font-inter",
-  subsets: ["latin"],
-  weight: ["400", "500"],
+  weight: "400 500",
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const jetbrainsMono = localFont({
+  src: "./fonts/JetBrainsMono-latin-var.woff2",
   variable: "--font-jetbrains-mono",
-  subsets: ["latin"],
-  weight: ["400", "500"],
+  weight: "400 500",
 });
 
 export const metadata: Metadata = {

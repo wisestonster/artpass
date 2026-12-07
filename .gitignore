@@ -52,3 +52,6 @@ deployed-contracts.json
 !/storage/artworks/.gitkeep
 *.db
 *.db-journal
+
+# persistent local chain journal (scripts/persistent-node.js)
+chain-data/
